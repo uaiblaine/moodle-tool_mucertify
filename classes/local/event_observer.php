@@ -20,7 +20,7 @@
 namespace tool_mucertify\local;
 
 /**
- * Certification helper.
+ * Certification event observers.
  *
  * @package    tool_mucertify
  * @copyright  2023 Open LMS (https://www.openlms.net/)
@@ -49,5 +49,14 @@ final class event_observer {
             $program,
             $allocation
         );
+    }
+
+    /**
+     * User deleted observer.
+     *
+     * @param \core\event\user_deleted $event
+     */
+    public static function user_deleted(\core\event\user_deleted $event): void {
+        assignment::deleted_user_cleanup($event->objectid);
     }
 }

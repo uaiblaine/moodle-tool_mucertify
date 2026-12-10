@@ -18,7 +18,7 @@
 // phpcs:disable moodle.Files.LineLength.TooLong
 
 /**
- * certification management interface.
+ * Approve certification assignment request.
  *
  * @package    tool_mucertify
  * @copyright  2023 Open LMS (https://www.openlms.net/)
@@ -58,6 +58,10 @@ $PAGE->set_heading($title);
 $returnurl = new \core\url('/admin/tool/mucertify/management/source_approval_requests.php', ['id' => $certification->id]);
 
 $handler = handler::from_request();
+
+if (!tool_mucertify\local\source\approval::is_request_approvable($request, $certification, $source, $user)) {
+    $handler->cancelled($returnurl);
+}
 
 $form = new \tool_mucertify\local\form\source_approval_approve($currenturl, ['userfullname' => fullname($user)]);
 

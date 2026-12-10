@@ -35,7 +35,7 @@ final class approval extends base {
     /**
      * Return short type name of source, it is used in database to identify this source.
      *
-     * NOTE: this must be unique and ite cannot be changed later
+     * NOTE: this must be unique and it cannot be changed later
      *
      * @return string
      */
@@ -60,6 +60,11 @@ final class approval extends base {
         }
 
         if ($certification->archived) {
+            return false;
+        }
+
+        if (!$certification->programid1 || !$DB->record_exists('tool_muprog_program', ['id' => $certification->programid1])) {
+            // The first period cannot be created without a program.
             return false;
         }
 
@@ -124,7 +129,7 @@ final class approval extends base {
     }
 
     /**
-     * Return extra tab for managing the source data in program.
+     * Return extra tab for managing the source data in certification.
      *
      * @param \tool_mucertify\navigation\views\certification_secondary $secondary
      * @param stdClass $certification
@@ -238,7 +243,7 @@ final class approval extends base {
             $message->subject = $subject;
             $message->fullmessage = $body;
             $message->fullmessageformat = FORMAT_MARKDOWN;
-            $message->fullmessagehtml = markdown_to_html($body);
+            $message->fullmessagehtml = clean_text(markdown_to_html($body));
             $message->smallmessage = $subject;
             $message->contexturlname = $a->certification_fullname;
             $message->contexturl = $a->requests_url;
@@ -248,6 +253,49 @@ final class approval extends base {
         }
 
         return $DB->get_record('tool_mucertify_request', ['id' => $record->id], '*', MUST_EXIST);
+    }
+
+    /**
+     * Can the assignment request be approved?
+     *
+     * @param stdClass $request
+     * @param stdClass $certification
+     * @param stdClass $source
+     * @param stdClass $user
+     * @return bool
+     */
+    public static function is_request_approvable(stdClass $request, stdClass $certification, stdClass $source, stdClass $user): bool {
+        global $DB;
+
+        if (
+            $source->type !== static::get_type()
+            || $request->sourceid != $source->id
+            || $source->certificationid != $certification->id
+            || $request->userid != $user->id
+        ) {
+            throw new \coding_exception('invalid parameters');
+        }
+        if ($request->timerejected) {
+            return false;
+        }
+        if ($certification->archived) {
+            return false;
+        }
+        if (!$certification->programid1 || !$DB->record_exists('tool_muprog_program', ['id' => $certification->programid1])) {
+            // The first period cannot be created without a program.
+            return false;
+        }
+        if ($user->deleted || !$user->confirmed || isguestuser($user)) {
+            return false;
+        }
+        $tenantid = \tool_mucertify\local\certification::get_restricted_tenantid($certification);
+        if ($tenantid && !empty($user->tenantid) && $user->tenantid != $tenantid) {
+            return false;
+        }
+        if ($DB->record_exists('tool_mucertify_assignment', ['certificationid' => $certification->id, 'userid' => $user->id])) {
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -264,14 +312,13 @@ final class approval extends base {
         $source = $DB->get_record('tool_mucertify_source', ['id' => $request->sourceid], '*', MUST_EXIST);
         $certification = $DB->get_record('tool_mucertify_certification', ['id' => $source->certificationid], '*', MUST_EXIST);
 
-        if ($DB->record_exists('tool_mucertify_assignment', ['certificationid' => $certification->id, 'userid' => $user->id])) {
+        if (!self::is_request_approvable($request, $certification, $source, $user)) {
             return null;
         }
 
-        $trans = $DB->start_delegated_transaction();
+        // No transaction here, notifications cannot be sent in transaction due to MDL-86370.
         $assignment = self::assignment_create($certification, $source, $user->id, []);
         $DB->delete_records('tool_mucertify_request', ['id' => $request->id]);
-        $trans->allow_commit();
 
         \tool_muprog\local\source\mucertify::sync_certifications($certification->id, $user->id);
         \tool_mucertify\local\notification_manager::trigger_notifications($certification->id, $user->id);
@@ -280,20 +327,19 @@ final class approval extends base {
     }
 
     /**
-     * Returns the user who is responsible for assignment.
-     *
-     * Override if plugin knows anybody better than admin.
+     * Returns the user who is responsible for assignment, usually the user who approved the request.
      *
      * @param stdClass $certification
      * @param stdClass $source
      * @param stdClass $assignment
      * @return stdClass user record
      */
-    public static function get_allocator(stdClass $certification, stdClass $source, stdClass $assignment): stdClass {
+    #[\Override]
+    public static function get_assigner(stdClass $certification, stdClass $source, stdClass $assignment): stdClass {
         global $USER;
 
-        if (!isloggedin()) {
-            // This should not happen, probably some customisation doing manual assignments.
+        if (!isloggedin() || isguestuser()) {
+            // This should not happen, probably some customisation approving requests.
             return parent::get_assigner($certification, $source, $assignment);
         }
 
@@ -345,7 +391,7 @@ final class approval extends base {
         $message->subject = $subject;
         $message->fullmessage = $body;
         $message->fullmessageformat = FORMAT_MARKDOWN;
-        $message->fullmessagehtml = markdown_to_html($body);
+        $message->fullmessagehtml = clean_text(markdown_to_html($body));
         $message->smallmessage = $subject;
         $message->contexturlname = $a->certification_fullname;
         $message->contexturl = $a->certification_url;
