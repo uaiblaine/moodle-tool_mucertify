@@ -34,7 +34,7 @@ final class manual extends base {
     /**
      * Return short type name of source, it is used in database to identify this source.
      *
-     * NOTE: this must be unique and ite cannot be changed later
+     * NOTE: this must be unique and it cannot be changed later
      *
      * @return string
      */
@@ -53,7 +53,7 @@ final class manual extends base {
     }
 
     /**
-     * Can a new source of this type be added to programs when creating program?
+     * Can a new source of this type be added to certifications when creating certification?
      *
      * @return bool
      */
@@ -162,7 +162,11 @@ final class manual extends base {
         }
 
         foreach ($userids as $userid) {
-            $user = $DB->get_record('user', ['id' => $userid, 'deleted' => 0], '*', MUST_EXIST);
+            $user = $DB->get_record('user', ['id' => $userid, 'deleted' => 0, 'confirmed' => 1]);
+            if (!$user || isguestuser($user)) {
+                // Only real active users can be assigned.
+                continue;
+            }
             if ($DB->record_exists('tool_mucertify_assignment', ['certificationid' => $certification->id, 'userid' => $user->id])) {
                 // One assignment per certification only.
                 continue;

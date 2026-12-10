@@ -38,7 +38,7 @@ abstract class base {
     /**
      * Return short type name of source, it is used in database to identify this source.
      *
-     * NOTE: this must be unique and ite cannot be changed later
+     * NOTE: this must be unique and it cannot be changed later
      *
      * @return string
      */
@@ -71,7 +71,7 @@ abstract class base {
     }
 
     /**
-     * Can a new source of this type be added to programs when creating program?
+     * Can a new source of this type be added to certifications when creating certification?
      *
      * @return bool
      */
@@ -80,7 +80,7 @@ abstract class base {
     }
 
     /**
-     * Can existing source of this type be updated or deleted to certifications?
+     * Can existing source of this type be updated or deleted in certifications?
      *
      * NOTE: Existing enabled sources in certifications cannot be deleted/hidden
      * if there are any assigned users to certification.
@@ -107,7 +107,7 @@ abstract class base {
     }
 
     /**
-     * Return extra tab for managing the source data in program.
+     * Return extra tab for managing the source data in certification.
      *
      * @param certification_secondary $secondary
      * @param stdClass $certification
@@ -356,12 +356,16 @@ abstract class base {
         \tool_mucertify\event\assignment_created::create_from_assignment($certification, $assignment)->trigger();
 
         if (empty($dateoverrides['noperiod'])) {
-            \tool_mucertify\local\period::add_first($assignment, $dateoverrides);
+            \tool_mucertify\local\period::add_first($assignment, $dateoverrides, false);
         }
         $assignment = $DB->get_record('tool_mucertify_assignment', ['id' => $assignment->id], '*', MUST_EXIST);
 
         $trans->allow_commit();
 
+        // Notifications cannot be sent in transaction due to MDL-86370.
+        if (empty($dateoverrides['noperiod'])) {
+            \tool_muprog\local\source\mucertify::sync_certifications($certification->id, $userid);
+        }
         \tool_mucertify\local\notification\assignment::notify_now($user, $certification, $source, $assignment);
 
         return $DB->get_record('tool_mucertify_assignment', ['id' => $assignment->id], '*', MUST_EXIST);
@@ -486,9 +490,10 @@ abstract class base {
      * @param stdClass $certification
      * @param stdClass $source
      * @param stdClass $assignment
+     * @param bool $skipnotify true means do not send unassignment notification, used when deleting personal data
      * @return void
      */
-    final public static function assignment_delete(stdClass $certification, stdClass $source, stdClass $assignment): void {
+    final public static function assignment_delete(stdClass $certification, stdClass $source, stdClass $assignment, bool $skipnotify = false): void {
         global $DB;
 
         if (static::get_type() !== $source->type || $certification->id != $assignment->certificationid || $certification->id != $source->certificationid) {
@@ -509,14 +514,19 @@ abstract class base {
             'tool_mucertify_period',
             ['certificationid' => $assignment->certificationid, 'userid' => $assignment->userid]
         );
+        $handler = \tool_mucertify\customfield\assignment_handler::create();
+        $handler->delete_instance($assignment->id);
         $DB->delete_records('tool_mucertify_assignment', ['id' => $assignment->id]);
 
         \tool_mucertify\event\assignment_deleted::create_from_assignment($certification, $assignment)->trigger();
 
         $trans->allow_commit();
 
+        // Remove program allocations of deleted periods now, do not wait for cron.
+        \tool_muprog\local\source\mucertify::sync_certifications($certification->id, $assignment->userid);
+
         // Notification cannot be done in transaction due to MDL-86370.
-        if ($user) {
+        if ($user && !$skipnotify) {
             \tool_mucertify\local\notification\unassignment::notify_now($user, $certification, $source, $assignment);
         }
         \tool_mucertify\local\notification_manager::delete_assignment_notifications($assignment);

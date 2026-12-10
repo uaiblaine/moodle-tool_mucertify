@@ -34,7 +34,7 @@ final class selfassignment extends base {
     /**
      * Return short type name of source, it is used in database to identify this source.
      *
-     * NOTE: this must be unique and ite cannot be changed later
+     * NOTE: this must be unique and it cannot be changed later
      *
      * @return string
      */
@@ -59,6 +59,11 @@ final class selfassignment extends base {
         }
 
         if ($certification->archived) {
+            return false;
+        }
+
+        if (!$certification->programid1 || !$DB->record_exists('tool_muprog_program', ['id' => $certification->programid1])) {
+            // The first period cannot be created without a program.
             return false;
         }
 
@@ -124,7 +129,7 @@ final class selfassignment extends base {
     }
 
     /**
-     * Self-allocate current user to certification.
+     * Self-assign current user to certification.
      *
      * @param int $certificationid
      * @param int $sourceid
@@ -228,7 +233,7 @@ final class selfassignment extends base {
                 $result .= '; ' . get_string('source_selfassignment_keyrequired', 'tool_mucertify');
             }
             if (isset($data->maxusers)) {
-                $count = $DB->count_records('tool_mucertify_assignment', ['certificationid' => $certification->id, 'sourceid' => $source->id]);
+                $count = $DB->count_records('tool_mucertify_assignment', ['certificationid' => $certification->id]);
                 $a = (object)['count' => $count, 'max' => $data->maxusers];
                 $result .= '; ' . get_string('source_selfassignment_maxusers_status', 'tool_mucertify', $a);
             }

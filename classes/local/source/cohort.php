@@ -22,7 +22,7 @@ namespace tool_mucertify\local\source;
 use stdClass;
 
 /**
- * certification assignment for all visible cohort members.
+ * Certification assignment for all visible cohort members.
  *
  * @package    tool_mucertify
  * @copyright  2023 Open LMS (https://www.openlms.net/)
@@ -34,7 +34,7 @@ final class cohort extends base {
     /**
      * Return short type name of source, it is used in database to identify this source.
      *
-     * NOTE: this must be unique and ite cannot be changed later
+     * NOTE: this must be unique and it cannot be changed later
      *
      * @return string
      */
@@ -159,30 +159,43 @@ final class cohort extends base {
         $now = time();
         $params['now1'] = $now;
         $params['now2'] = $now;
+        $tenantjoin = '';
+        $tenantselect = '';
+        if (\tool_mulib\local\mulib::is_mutenancy_active()) {
+            // System cohorts may contain users from other tenants, ignore them.
+            $tenantjoin = "JOIN {context} cctx ON cctx.id = c.contextid";
+            $tenantselect = "AND (cctx.tenantid IS NULL OR u.tenantid IS NULL OR u.tenantid = cctx.tenantid)";
+        }
         $sql = "SELECT DISTINCT c.id, cm.userid, s.id AS sourceid, ca.id AS assignmentid
                   FROM {cohort_members} cm
+                  JOIN {user} u ON u.id = cm.userid AND u.deleted = 0 AND u.confirmed = 1
                   JOIN {tool_mucertify_src_cohort} psc ON psc.cohortid = cm.cohortid
                   JOIN {tool_mucertify_source} s ON s.id = psc.sourceid
                   JOIN {tool_mucertify_certification} c ON c.id = s.certificationid
+                  $tenantjoin
+             LEFT JOIN {tool_muprog_program} p ON p.id = c.programid1
              LEFT JOIN {tool_mucertify_assignment} ca ON ca.certificationid = c.id AND ca.userid = cm.userid
-                 WHERE (ca.id IS NULL OR (ca.archived = 1 AND ca.sourceid = s.id))
+                 WHERE ((ca.id IS NULL AND p.id IS NOT NULL) OR (ca.archived = 1 AND ca.sourceid = s.id))
                        AND c.archived = 0
-                       $certificationselect $userselect
+                       $certificationselect $userselect $tenantselect
               ORDER BY c.id ASC, s.id ASC";
         $rs = $DB->get_recordset_sql($sql, $params);
 
         $lastcertification = null;
         $lastsource = null;
         foreach ($rs as $record) {
+            if ($lastcertification && $lastcertification->id == $record->id) {
+                $certification = $lastcertification;
+            } else {
+                $certification = $DB->get_record('tool_mucertify_certification', ['id' => $record->id], '*', MUST_EXIST);
+                $lastcertification = $certification;
+            }
             if ($record->assignmentid) {
                 $DB->set_field('tool_mucertify_assignment', 'archived', 0, ['id' => $record->assignmentid]);
+                $assignment = $DB->get_record('tool_mucertify_assignment', ['id' => $record->assignmentid], '*', MUST_EXIST);
+                \tool_mucertify\event\assignment_restored::create_from_assignment($certification, $assignment)->trigger();
+                $updated = true;
             } else {
-                if ($lastcertification && $lastcertification->id == $record->id) {
-                    $certification = $lastcertification;
-                } else {
-                    $certification = $DB->get_record('tool_mucertify_certification', ['id' => $record->id], '*', MUST_EXIST);
-                    $lastcertification = $certification;
-                }
                 if ($lastsource && $lastsource->id == $record->sourceid) {
                     $source = $lastsource;
                 } else {
@@ -210,7 +223,7 @@ final class cohort extends base {
         $now = time();
         $params['now1'] = $now;
         $params['now2'] = $now;
-        $sql = "SELECT ca.id
+        $sql = "SELECT ca.*
                   FROM {tool_mucertify_assignment} ca
                   JOIN {tool_mucertify_source} s ON s.certificationid = ca.certificationid AND s.type = 'cohort' AND s.id = ca.sourceid
                   JOIN {tool_mucertify_certification} c ON c.id = ca.certificationid
@@ -222,14 +235,23 @@ final class cohort extends base {
                              WHERE cm.userid = ca.userid AND psc.sourceid = s.id
                        )
                        $certificationselect $userselect
-              ORDER BY ca.id ASC";
-        $rs = $DB->get_recordset_sql($sql, $params);
-        foreach ($rs as $ca) {
+              ORDER BY ca.certificationid ASC, ca.id ASC";
+        $assignments = $DB->get_records_sql($sql, $params);
+        $lastcertification = null;
+        foreach ($assignments as $ca) {
+            if ($lastcertification && $lastcertification->id == $ca->certificationid) {
+                $certification = $lastcertification;
+            } else {
+                $certification = $DB->get_record('tool_mucertify_certification', ['id' => $ca->certificationid], '*', MUST_EXIST);
+                $lastcertification = $certification;
+            }
             // NOTE: it is expected that program allocation fixing is executed right after this method.
             $DB->set_field('tool_mucertify_assignment', 'archived', 1, ['id' => $ca->id]);
+            $ca->archived = '1';
+            \tool_mucertify\event\assignment_archived::create_from_assignment($certification, $ca)->trigger();
             $updated = true;
         }
-        $rs->close();
+        unset($assignments);
 
         return $updated;
     }

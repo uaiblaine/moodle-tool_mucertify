@@ -341,10 +341,14 @@ final class period {
     /**
      * Add period.
      *
+     * NOTE: program sync may send notifications, callers inside a DB transaction
+     *       must use $sync = false and sync programs after commit, see MDL-86370.
+     *
      * @param stdClass $data
+     * @param bool $sync false means skip program allocation sync
      * @return stdClass period record
      */
-    public static function add(stdClass $data): stdClass {
+    public static function add(stdClass $data, bool $sync = true): stdClass {
         global $DB;
 
         if (isset($data->assignmentid)) {
@@ -467,7 +471,9 @@ final class period {
 
         \tool_mucertify\event\period_created::create_from_period($certification, $assignment, $period)->trigger();
 
-        \tool_muprog\local\source\mucertify::sync_certifications($record->certificationid, $record->userid);
+        if ($sync) {
+            \tool_muprog\local\source\mucertify::sync_certifications($record->certificationid, $record->userid);
+        }
 
         return $period;
     }
@@ -479,9 +485,10 @@ final class period {
      *
      * @param stdClass $assignment
      * @param array $dateoverrides
+     * @param bool $sync false means skip program allocation sync
      * @return null|stdClass period record
      */
-    public static function add_first(stdClass $assignment, array $dateoverrides): ?stdClass {
+    public static function add_first(stdClass $assignment, array $dateoverrides, bool $sync = true): ?stdClass {
         global $DB;
 
         $certification = $DB->get_record('tool_mucertify_certification', ['id' => $assignment->certificationid], '*', MUST_EXIST);
@@ -531,7 +538,7 @@ final class period {
             }
         }
 
-        return self::add($data);
+        return self::add($data, $sync);
     }
 
     /**
@@ -702,16 +709,29 @@ final class period {
                  WHERE a.archived = 0 AND c.archived = 0 AND u.deleted = 0
                        AND p.timecertified IS NULL AND p.timerevoked IS NULL
                        AND p.timewindowstart <= $now AND (p.timewindowend IS NULL OR p.timewindowend > $now)
-                       AND p.userid = :userid AND p.programid = :programid";
+                       AND p.userid = :userid AND p.programid = :programid
+              ORDER BY p.id ASC";
         $params = [
             'userid' => $allocation->userid,
             'programid' => $program->id,
         ];
-        $period = $DB->get_record_sql($sql, $params);
-
-        if (!$period) {
-            return;
+        // Program completion satisfies all open periods that use the program,
+        // the period may use any allocation of the user in the program.
+        $periods = $DB->get_records_sql($sql, $params);
+        foreach ($periods as $period) {
+            self::certify_completed_period($period, $now);
         }
+    }
+
+    /**
+     * Certify period after program completion.
+     *
+     * @param stdClass $period
+     * @param int $now
+     * @return void
+     */
+    private static function certify_completed_period(stdClass $period, int $now): void {
+        global $DB;
 
         $certification = $DB->get_record(
             'tool_mucertify_certification',
@@ -975,7 +995,7 @@ final class period {
     }
 
     /**
-     * Returns period status as fancy HTML.
+     * Returns recertification date as HTML.
      *
      * @param stdClass $certification
      * @param stdClass|null $assignment
@@ -1073,7 +1093,7 @@ final class period {
             $dates['programid'] = $certification->programid2;
 
             $trans = $DB->start_delegated_transaction();
-            self::add((object)$dates);
+            self::add((object)$dates, false);
             if (isset($periodsettings->grace2) && $periodsettings->grace2 > 0) {
                 $graceuntil = $period->timeuntil + $periodsettings->grace2;
                 if ($graceuntil > time() && $graceuntil > (int)$assignment->timecertifiedtemp) {
@@ -1084,6 +1104,9 @@ final class period {
                 }
             }
             $trans->allow_commit();
+
+            // Notifications cannot be sent in transaction due to MDL-86370.
+            \tool_muprog\local\source\mucertify::sync_certifications($certification->id, $period->userid);
         }
     }
 }

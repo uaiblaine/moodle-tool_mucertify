@@ -18,7 +18,7 @@
 // phpcs:disable moodle.Files.LineLength.TooLong
 
 /**
- * certification management interface.
+ * Add user certification period.
  *
  * @package    tool_mucertify
  * @copyright  2023 Open LMS (https://www.openlms.net/)
@@ -61,6 +61,10 @@ $returnurl = new \core\url('/admin/tool/mucertify/management/assignment.php', ['
 $user = $DB->get_record('user', ['id' => $assignment->userid], '*', MUST_EXIST);
 
 $handler = handler::from_request();
+
+if ($certification->archived || $assignment->archived) {
+    $handler->cancelled($returnurl);
+}
 
 $settings = \tool_mucertify\local\certification::get_periods_settings($certification);
 $firstperiod = $DB->record_exists('tool_mucertify_period', ['certificationid' => $certification->id, 'userid' => $user->id, 'first' => 1]);
