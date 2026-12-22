@@ -4,11 +4,10 @@ Plugin versioning is derived from Moodle releases, it does not comply with the s
 
 The format of this change log follows the advice given at [Keep a CHANGELOG](https://keepachangelog.com).
 
-## [Unreleased]
+## [v5.3.2.01](https://github.com/mutms/moodle-tool_mucertify/compare/v5.0.12.03...v5.3.2.01) - 2026-12-XX
 
 ### Added
 
-- Czech translation and AI-produced previews of German, French, Italian, Portuguese and Spanish translations
 - cohort usage in certifications is listed in advanced cohort management
 - certification setting that blocks reuse of programs in periods, with notification of blocked recertification
 - certification_trait with certification search helpers for autocomplete sources
@@ -30,6 +29,9 @@ The format of this change log follows the advice given at [Keep a CHANGELOG](htt
 - assignment and history uploads are wizards that accept pasted data and show a dry run,
   rows with problems block the upload unless they are skipped
 - reports have an always visible filter bar, the standard filters form is available as Advanced filtering
+- certification certificates are issued shortly after certification instead of waiting for the next cron run
+- recertification periods are created separately for each certification, problems in one certification
+  do not stop recertifications in other certifications
 
 ### Security
 
